@@ -30,8 +30,8 @@ export interface Signal {
   reason: string;
 }
 
-// Calculate Simple Moving Average
-export function calculateSMA(data: CandleData[], period: number): (number | null)[] {
+// Calculate Simple Moving Average (accepts numbers array)
+export function calculateSMA(data: number[], period: number): (number | null)[] {
   const result: (number | null)[] = [];
   
   for (let i = 0; i < data.length; i++) {
@@ -42,7 +42,7 @@ export function calculateSMA(data: CandleData[], period: number): (number | null
     
     let sum = 0;
     for (let j = 0; j < period; j++) {
-      sum += data[i - j].close;
+      sum += data[i - j];
     }
     result.push(sum / period);
   }
@@ -50,8 +50,8 @@ export function calculateSMA(data: CandleData[], period: number): (number | null
   return result;
 }
 
-// Calculate Exponential Moving Average
-export function calculateEMA(data: CandleData[], period: number): (number | null)[] {
+// Calculate Exponential Moving Average (accepts numbers array)
+export function calculateEMA(data: number[], period: number): (number | null)[] {
   const result: (number | null)[] = [];
   const multiplier = 2 / (period + 1);
   
@@ -65,12 +65,12 @@ export function calculateEMA(data: CandleData[], period: number): (number | null
       // First EMA is SMA
       let sum = 0;
       for (let j = 0; j < period; j++) {
-        sum += data[i - j].close;
+        sum += data[i - j];
       }
       result.push(sum / period);
     } else {
       const prevEMA = result[i - 1] as number;
-      const ema = (data[i].close - prevEMA) * multiplier + prevEMA;
+      const ema = (data[i] - prevEMA) * multiplier + prevEMA;
       result.push(ema);
     }
   }
@@ -121,7 +121,96 @@ export function calculateCamarillaPivotPoints(high: number, low: number, close: 
   return { pivot, r1, r2, r3, s1, s2, s3 };
 }
 
-// Find Support and Resistance Levels
+// Calculate ATR (Average True Range)
+export function calculateATR(
+  highs: number[],
+  lows: number[],
+  closes: number[],
+  period: number = 14
+): (number | null)[] {
+  const result: (number | null)[] = [];
+  const trueRanges: number[] = [];
+  
+  for (let i = 0; i < highs.length; i++) {
+    if (i === 0) {
+      trueRanges.push(highs[i] - lows[i]);
+      result.push(null);
+      continue;
+    }
+    
+    const tr = Math.max(
+      highs[i] - lows[i],
+      Math.abs(highs[i] - closes[i - 1]),
+      Math.abs(lows[i] - closes[i - 1])
+    );
+    trueRanges.push(tr);
+    
+    if (i < period - 1) {
+      result.push(null);
+      continue;
+    }
+    
+    if (i === period - 1) {
+      // First ATR is SMA of TR
+      const sum = trueRanges.slice(0, period).reduce((a, b) => a + b, 0);
+      result.push(sum / period);
+    } else {
+      // Smoothed ATR
+      const prevATR = result[i - 1] as number;
+      const atr = (prevATR * (period - 1) + trueRanges[i]) / period;
+      result.push(atr);
+    }
+  }
+  
+  return result;
+}
+
+// Detect Support and Resistance Levels
+export function detectSupportResistance(
+  candles: CandleData[],
+  lookback: number = 50
+): { supports: number[]; resistances: number[] } {
+  const supports: number[] = [];
+  const resistances: number[] = [];
+  const recentData = candles.slice(-lookback);
+  
+  // Find local highs and lows
+  for (let i = 2; i < recentData.length - 2; i++) {
+    const current = recentData[i];
+    const prev1 = recentData[i - 1];
+    const prev2 = recentData[i - 2];
+    const next1 = recentData[i + 1];
+    const next2 = recentData[i + 2];
+    
+    // Local high (resistance)
+    if (
+      current.high > prev1.high &&
+      current.high > prev2.high &&
+      current.high > next1.high &&
+      current.high > next2.high
+    ) {
+      resistances.push(current.high);
+    }
+    
+    // Local low (support)
+    if (
+      current.low < prev1.low &&
+      current.low < prev2.low &&
+      current.low < next1.low &&
+      current.low < next2.low
+    ) {
+      supports.push(current.low);
+    }
+  }
+  
+  // Sort and return top 3 levels
+  return {
+    supports: supports.sort((a, b) => b - a).slice(0, 3),
+    resistances: resistances.sort((a, b) => a - b).slice(0, 3),
+  };
+}
+
+// Find Support and Resistance Levels (legacy function)
 export function findSupportResistance(data: CandleData[], lookback: number = 50): SupportResistance {
   const levels: { price: number; type: 'support' | 'resistance'; strength: number }[] = [];
   const recentData = data.slice(-lookback);
@@ -200,7 +289,6 @@ export function generateSignals(
   
   for (let i = 50; i < data.length; i++) {
     const currentPrice = data[i].close;
-    const prevPrice = data[i - 1].close;
     const currentSMA20 = sma20[i];
     const currentSMA50 = sma50[i];
     const prevSMA20 = sma20[i - 1];
@@ -300,8 +388,8 @@ export function generateSignals(
   return signals;
 }
 
-// Calculate RSI
-export function calculateRSI(data: CandleData[], period: number = 14): (number | null)[] {
+// Calculate RSI (accepts numbers array)
+export function calculateRSI(data: number[], period: number = 14): (number | null)[] {
   const result: (number | null)[] = [];
   const gains: number[] = [];
   const losses: number[] = [];
@@ -309,10 +397,12 @@ export function calculateRSI(data: CandleData[], period: number = 14): (number |
   for (let i = 0; i < data.length; i++) {
     if (i === 0) {
       result.push(null);
+      gains.push(0);
+      losses.push(0);
       continue;
     }
     
-    const change = data[i].close - data[i - 1].close;
+    const change = data[i] - data[i - 1];
     gains.push(change > 0 ? change : 0);
     losses.push(change < 0 ? Math.abs(change) : 0);
     
@@ -322,8 +412,8 @@ export function calculateRSI(data: CandleData[], period: number = 14): (number |
     }
     
     if (i === period) {
-      const avgGain = gains.slice(0, period).reduce((a, b) => a + b, 0) / period;
-      const avgLoss = losses.slice(0, period).reduce((a, b) => a + b, 0) / period;
+      const avgGain = gains.slice(1, period + 1).reduce((a, b) => a + b, 0) / period;
+      const avgLoss = losses.slice(1, period + 1).reduce((a, b) => a + b, 0) / period;
       
       if (avgLoss === 0) {
         result.push(100);
@@ -333,9 +423,17 @@ export function calculateRSI(data: CandleData[], period: number = 14): (number |
       }
     } else {
       const prevRSI = result[i - 1] as number;
-      const prevAvgGain = prevRSI ? (100 - prevRSI) / prevRSI : 1;
-      const avgGain = (gains.slice(i - period, i).reduce((a, b) => a + b, 0) / period);
-      const avgLoss = (losses.slice(i - period, i).reduce((a, b) => a + b, 0) / period);
+      let avgGain: number;
+      let avgLoss: number;
+      
+      if (i === period + 1) {
+        avgGain = (gains.slice(1, period + 1).reduce((a, b) => a + b, 0) * (period - 1) + gains[i]) / period;
+        avgLoss = (losses.slice(1, period + 1).reduce((a, b) => a + b, 0) * (period - 1) + losses[i]) / period;
+      } else {
+        const prevGain = (100 - prevRSI) > 0 ? (prevRSI / (100 - prevRSI)) : 0;
+        avgGain = gains.slice(i - period + 1, i + 1).reduce((a, b) => a + b, 0) / period;
+        avgLoss = losses.slice(i - period + 1, i + 1).reduce((a, b) => a + b, 0) / period;
+      }
       
       if (avgLoss === 0) {
         result.push(100);
@@ -349,9 +447,9 @@ export function calculateRSI(data: CandleData[], period: number = 14): (number |
   return result;
 }
 
-// Calculate MACD
+// Calculate MACD (accepts numbers array)
 export function calculateMACD(
-  data: CandleData[],
+  data: number[],
   fastPeriod: number = 12,
   slowPeriod: number = 26,
   signalPeriod: number = 9
